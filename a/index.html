@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Voice Receptionist</title>
+    <style>
+        :root {
+            --primary: #4f46e5;
+            --background: #0f172a;
+            --text: #f8fafc;
+            --user-bubble: #4f46e5;
+            --bot-bubble: #334155;
+        }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--background);
+            color: var(--text);
+            margin: 0;
+            display: flex;
+            height: 100vh;
+            justify-content: center;
+            align-items: center;
+        }
+        .container {
+            width: 100%;
+            max-width: 450px;
+            background: #1e293b;
+            border-radius: 20px;
+            padding: 25px;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+            display: flex;
+            flex-direction: column;
+            height: 85vh;
+        }
+        .chat-area {
+            flex: 1;
+            overflow-y: auto;
+            padding: 10px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            margin-bottom: 15px;
+        }
+        .message {
+            max-width: 80%;
+            padding: 15px;
+            border-radius: 15px;
+            line-height: 1.5;
+            font-size: 0.95em;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        }
+        .user {
+            align-self: flex-end;
+            background: var(--user-bubble);
+            border-bottom-right-radius: 2px;
+        }
+        .bot {
+            align-self: flex-start;
+            background: var(--bot-bubble);
+            border-bottom-left-radius: 2px;
+        }
+        .controls {
+            display: flex;
+            justify-content: center;
+            gap: 15px;
+        }
+        button {
+            color: white;
+            border: none;
+            padding: 15px 25px;
+            border-radius: 50px;
+            font-size: 15px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            font-weight: bold;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex: 1;
+        }
+        #micBtn {
+            background: var(--primary);
+        }
+        #micBtn:hover {background: #4338ca; transform: scale(1.02); }
+        
+        #extractBtn {
+            background: #10b981;
+        }
+        #extractBtn:hover {background: #059669; transform: scale(1.02); }
+
+        .listening {
+            background: #ef4444 !important;
+            animation: pulse 1.5s infinite;
+        }
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+            70% { box-shadow: 0 0 0 15px rgba(239, 68, 68, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+        }
+        .status {
+            text-align: center;
+            font-size: 0.85em;
+            color: #94a3b8;
+            margin: 10px 0;
+            min-height: 20px;
+        }
+        .info-panel {
+            background: #020617;
+            padding: 15px;
+            border-radius: 10px;
+            font-size: 0.85em;
+            display: none;
+            color: #10b981;
+            overflow-x: auto;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2 style="text-align: center; margin-top: 0; color: white;">AI Assistant</h2>
+    <div class="chat-area" id="chat">
+        <div class="message bot">Hello! Welcome to our company. How may I help you today?</div>
+    </div>
+    <div class="status" id="status">Ready</div>
+    
+    <div class="controls">
+        <button id="micBtn">🎤 Speak</button>
+        <button id="extractBtn">📋 Extract Data</button>
+    </div>
+    <pre class="info-panel" id="infoPanel"></pre>
+</div>
+
+<script>
+    const micBtn = document.getElementById('micBtn');
+    const extractBtn = document.getElementById('extractBtn');
+    const status = document.getElementById('status');
+    const chat = document.getElementById('chat');
+    const infoPanel = document.getElementById('infoPanel');
+
+    // --- 1. FREE SPEECH-TO-TEXT (Web Speech API) ---
+    // This is built directly into modern browsers like Chrome/Edge and costs nothing.
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let recognition;
+    
+    if (SpeechRecognition) {
+        recognition = new SpeechRecognition();
+        recognition.continuous = false;
+        recognition.interimResults = false;
+        recognition.lang = 'en-US';
+
+        recognition.onstart = () => {
+            micBtn.classList.add('listening');
+            micBtn.innerText = '🛑 Listening...';
+            status.innerText = 'Listening to you...';
+        };
+
+        recognition.onend = () => {
+            micBtn.classList.remove('listening');
+            micBtn.innerText = '🎤 Speak';
+            status.innerText = 'Processing your request...';
+        };
+
+        recognition.onresult = async (event) => {
+            const transcript = event.results[0][0].transcript;
+            addMessage(transcript, 'user');
+            
+            // Send the user's speech text to our Python backend
+            try {
+                const response = await fetch('http://localhost:8000/api/chat', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message: transcript })
+                });
+                const data = await response.json();
+                
+                // Add AI response to chat and speak it out loud
+                addMessage(data.reply, 'bot');
+                speak(data.reply);
+                status.innerText = 'Ready';
+            } catch (err) {
+                status.innerText = 'Error connecting to backend (Is Python running?).';
+                console.error(err);
+            }
+        };
+    } else {
+        status.innerText = "Speech Recognition not supported. Please use Google Chrome or Microsoft Edge.";
+        micBtn.disabled = true;
+    }
+
+    micBtn.onclick = () => {
+        if (micBtn.classList.contains('listening')) {
+            recognition.stop();
+        } else {
+            recognition.start();
+        }
+    };
+
+    // --- EXTRACT DATA INTO JSON ---
+    extractBtn.onclick = async () => {
+        status.innerText = 'Extracting data...';
+        infoPanel.style.display = 'none';
+        try {
+            const response = await fetch('http://localhost:8000/api/extract');
+            const data = await response.json();
+            
+            infoPanel.style.display = 'block';
+            infoPanel.textContent = JSON.stringify(data, null, 2);
+            status.innerText = 'Data successfully extracted!';
+        } catch(e) {
+            status.innerText = 'Extraction failed.';
+        }
+    }
+
+    // UI Helper
+    function addMessage(text, sender) {
+        const msgDiv = document.createElement('div');
+        msgDiv.className = `message ${sender}`;
+        msgDiv.innerText = text;
+        chat.appendChild(msgDiv);
+        chat.scrollTop = chat.scrollHeight; // Auto-scroll down
+    }
+
+    // --- 2. FREE TEXT-TO-SPEECH (Web Speech Synthesis) ---
+    // Built into browsers. It takes text from the AI and reads it aloud.
+    function speak(text) {
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = 'en-US';
+        
+        // Let's try to grab a nice female voice for the receptionist
+        const voices = window.speechSynthesis.getVoices();
+        const preferredVoice = voices.find(v => v.name.includes('Female') || v.name.includes('Zira'));
+        if(preferredVoice) utterance.voice = preferredVoice;
+        
+        window.speechSynthesis.speak(utterance);
+    }
+    
+    // Clear chat history on the Python backend when page reloads
+    window.onload = () => {
+        fetch('http://localhost:8000/api/clear', {method: 'POST'}).catch(e => console.log(e));
+        window.speechSynthesis.getVoices(); // Force load voices on page load
+    }
+</script>
+</body>
+</html>
